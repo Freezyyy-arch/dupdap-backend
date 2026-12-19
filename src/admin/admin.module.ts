@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, OnApplicationBootstrap, Logger } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AdminService } from './admin.service';
 import { AdminController } from './admin.controller';
@@ -51,4 +51,25 @@ import { MailModule } from '../mail/mail.module';
   providers: [AdminService, AuditService, IpAllowlistGuard, AnalyticsExportService],
   exports: [AdminService, TypeOrmModule, IpAllowlistGuard],
 })
-export class AdminModule {}
+export class AdminModule implements OnApplicationBootstrap {
+  private readonly logger = new Logger(AdminModule.name);
+
+  constructor(private readonly adminService: AdminService) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      const result = await this.adminService.validateRuntimeConfig();
+      if (result.invalid.length > 0) {
+        this.logger.warn(
+          `Runtime config validation found ${result.invalid.length} invalid value(s): ${result.invalid
+            .map((entry) => entry.key)
+            .join(', ')}`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Runtime config startup validation failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
