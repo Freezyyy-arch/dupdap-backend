@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotImplementedException } from "@nestjs/common";
 import { InjectQueue } from "@nestjs/bull";
 import { Queue } from "bull";
+import { randomUUID } from "crypto";
 import * as Handlebars from "handlebars";
 import {
   EMAIL_DELIVERY_JOB,
@@ -16,6 +17,7 @@ export interface EmailJobPayload {
   subject: string;
   text?: string;
   html?: string;
+  messageId?: string;
 }
 
 export interface MerchantPaymentConfirmedPayload {
@@ -78,12 +80,17 @@ export class NotificationsService {
   }
 
   async enqueueEmail(payload: EmailJobPayload): Promise<void> {
-    await this.emailQueue.add(EMAIL_DELIVERY_JOB, payload, {
-      attempts: this.queueConfig.emailMaxRetries + 1,
-      backoff: { type: "fixed", delay: this.queueConfig.emailRetryDelay },
-      removeOnComplete: true,
-      removeOnFail: false,
-    });
+    const messageId = payload.messageId ?? randomUUID();
+    await this.emailQueue.add(
+      EMAIL_DELIVERY_JOB,
+      { ...payload, messageId },
+      {
+        attempts: this.queueConfig.emailMaxRetries + 1,
+        backoff: { type: "fixed", delay: this.queueConfig.emailRetryDelay },
+        removeOnComplete: true,
+        removeOnFail: false,
+      },
+    );
   }
 
   /**
