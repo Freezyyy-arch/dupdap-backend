@@ -11,13 +11,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run build
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check dependency licenses
+        run: npx --yes license-checker --onlyAllow "$(node -p "require('./.licensecheckrc').onlyAllow")"
+      - run: pnpm run lint
+      - name: Check EditorConfig
+        run: npx --yes editorconfig-checker
+      - name: Seed stale artifact to verify clean dist
+        run: |
+          mkdir -p dist
+          echo "stale" > dist/__stale_artifact__.js
+      - run: pnpm run build
+      - name: Verify dist is clean after build
+        run: |
+          if [ -f dist/__stale_artifact__.js ]; then
+            echo "::error::Stale artifact survived build; deleteOutDir is not clearing dist/"
+            exit 1
+          fi
+          echo "dist/ was cleaned before build"
 
   soroban-integration:
     runs-on: ubuntu-latest
@@ -94,13 +112,16 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/rollback_test
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-      - run: npm ci
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Run latest migration
-        run: npm run migration:run
+        run: pnpm run migration:run
       - name: Check migration rollback
         run: pnpm migration:rollback:check
       - name: Capture schema state (before rollback)
@@ -108,9 +129,9 @@ jobs:
           pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL" \
             | grep -v '^--' | grep -v '^$' > schema-before.sql
       - name: Rollback latest migration
-        run: npm run migration:revert
+        run: pnpm run migration:revert
       - name: Re-run latest migration
-        run: npm run migration:run
+        run: pnpm run migration:run
       - name: Capture schema state (after rollback round-trip)
         run: |
           pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL" \
