@@ -8,6 +8,7 @@ import { Payment } from '../payments/entities/payment.entity';
 import { EmailService } from '../email/email.service';
 import { Cron } from '@nestjs/schedule';
 import { MetricsService } from '../prometheus/metrics.service';
+import { flagAgeBucket, parseList, pickReviewer } from './aml-reviewer-assignment';
 import { netAmountUsd } from './aml-net-amount';
 import { isBlockedAddress, loadBlockedAddresses, SANCTIONED_ADDRESS_CODE } from './aml-address-blocklist';
 
@@ -72,7 +73,9 @@ export class AmlService {
     const configuredSla = Number(this.configService.get<string>('AML_SLA_HOURS') ?? 24);
     const slaHours = Number.isFinite(configuredSla) && configuredSla > 0 ? configuredSla : 24;
     const slaDeadline = new Date(Date.now() + slaHours * 60 * 60 * 1000);
-    const flag = this.amlRepo.create({ merchantId, paymentId, reason, metadata, slaDeadline });
+    const reviewers = parseList(this.configService.get<string>('AML_REVIEWERS'));
+    const assignedTo = pickReviewer(reviewers, reviewers.length ? await this.amlRepo.count() : 0);
+    const flag = this.amlRepo.create({ merchantId, paymentId, reason, metadata, slaDeadline, assignedTo });
     await this.amlRepo.save(flag);
     this.logger.warn(`AML flag created: ${reason} for merchant ${merchantId}`);
 
@@ -143,6 +146,8 @@ export class AmlService {
     let count = 0;
     for (const flag of overdue) {
       flag.status = AmlFlagStatus.ESCALATED;
+      flag.escalatedAt = now;
+      flag.assignedTo = this.configService.get<string>('AML_SUPERVISOR') || flag.assignedTo;
       await this.amlRepo.save(flag);
       count++;
       const adminEmail = this.configService.get<string>('SUPERADMIN_EMAIL') || this.configService.get<string>('ADMIN_ALERT_EMAIL');
@@ -171,6 +176,15 @@ export class AmlService {
     this.metrics?.openAmlFlags.set(openCount);
     this.metrics?.amlResolutionTimeSeconds.set(Number(resolved?.average ?? 0));
   }
+  /** Unreviewed (pending/escalated) flag counts with age buckets for the admin dashboard. */
+  async getUnreviewedSummary() {
+    const flags = await this.amlRepo.find({ where: { status: In([AmlFlagStatus.PENDING, AmlFlagStatus.ESCALATED]) } });
+    const now = new Date();
+    const buckets = { fresh: 0, aging: 0, stale: 0 };
+    for (const f of flags) buckets[flagAgeBucket(f.createdAt, now)]++;
+    return { total: flags.length, ...buckets };
+  }
+
   async findByMerchant(merchantId: string) {
     return this.amlRepo.find({ where: { merchantId }, order: { createdAt: 'DESC' } });
   }
