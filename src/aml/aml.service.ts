@@ -9,6 +9,7 @@ import { EmailService } from '../email/email.service';
 import { Cron } from '@nestjs/schedule';
 import { MetricsService } from '../prometheus/metrics.service';
 import { flagAgeBucket, parseList, pickReviewer } from './aml-reviewer-assignment';
+import { sumRefundedUsd } from './aml-refund-velocity';
 import { netAmountUsd } from './aml-net-amount';
 import { isBlockedAddress, loadBlockedAddresses, SANCTIONED_ADDRESS_CODE } from './aml-address-blocklist';
 
@@ -51,6 +52,22 @@ export class AmlService {
     if (rollingCount > HIGH_VELOCITY_LIMIT) {
       await this.createFlag(payment.merchantId, payment.id, AmlFlagReason.HIGH_VELOCITY, {
         rollingCount,
+      });
+    }
+  }
+
+  /** Refund velocity: sums refunds to the same customer wallet in the rolling 24h window; call after the refund is saved. */
+  async checkRefund(payment: Payment): Promise<void> {
+    if (!payment.customerWalletAddress) return;
+    const windowStart = new Date(Date.now() - VELOCITY_WINDOW_MS);
+    const refunded = await this.paymentsRepo.find({
+      where: { customerWalletAddress: payment.customerWalletAddress, refundedAt: MoreThanOrEqual(windowStart) },
+    });
+    const total = sumRefundedUsd(refunded);
+    if (total.gte(HIGH_VALUE_THRESHOLD_USD)) {
+      await this.createFlag(payment.merchantId, payment.id, AmlFlagReason.HIGH_VELOCITY, {
+        refundedTotalUsd24h: total.toString(),
+        refundCount: refunded.length,
       });
     }
   }
