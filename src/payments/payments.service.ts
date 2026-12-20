@@ -232,6 +232,7 @@ export class PaymentsService {
   }
 
   private async applyConfirmation(payment: Payment, customerWalletAddress: string, txHash?: string): Promise<Payment> {
+    this.aml?.assertAddressAllowed(customerWalletAddress);
     const previous = payment.status;
     payment.status = PaymentStatus.CONFIRMED;
     payment.customerWalletAddress = customerWalletAddress;

@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import Big from 'big.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -9,6 +9,7 @@ import { EmailService } from '../email/email.service';
 import { Cron } from '@nestjs/schedule';
 import { MetricsService } from '../prometheus/metrics.service';
 import { netAmountUsd } from './aml-net-amount';
+import { isBlockedAddress, loadBlockedAddresses, SANCTIONED_ADDRESS_CODE } from './aml-address-blocklist';
 
 const HIGH_VALUE_THRESHOLD_USD = 10_000;
 const HIGH_VELOCITY_LIMIT = 50;
@@ -50,6 +51,15 @@ export class AmlService {
       await this.createFlag(payment.merchantId, payment.id, AmlFlagReason.HIGH_VELOCITY, {
         rollingCount,
       });
+    }
+  }
+
+  /** Throws 403 with code SANCTIONED_ADDRESS if the wallet is on the configured blocklist. */
+  assertAddressAllowed(address: string | null | undefined): void {
+    const blocked = loadBlockedAddresses((k) => this.configService.get<string>(k));
+    if (isBlockedAddress(blocked, address)) {
+      this.logger.warn('Payment rejected: wallet address is on the AML blocklist');
+      throw new ForbiddenException({ code: SANCTIONED_ADDRESS_CODE, message: 'Wallet address is blocked' });
     }
   }
 
