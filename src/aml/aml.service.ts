@@ -8,6 +8,7 @@ import { Payment } from '../payments/entities/payment.entity';
 import { EmailService } from '../email/email.service';
 import { Cron } from '@nestjs/schedule';
 import { MetricsService } from '../prometheus/metrics.service';
+import { netAmountUsd } from './aml-net-amount';
 
 const HIGH_VALUE_THRESHOLD_USD = 10_000;
 const HIGH_VELOCITY_LIMIT = 50;
@@ -29,9 +30,11 @@ export class AmlService {
   ) {}
 
   async checkAndFlag(payment: Payment): Promise<void> {
-    if (new Big(payment.amountUsd).gte(HIGH_VALUE_THRESHOLD_USD)) {
+    const netUsd = netAmountUsd(payment);
+    if (netUsd.gte(HIGH_VALUE_THRESHOLD_USD)) {
       await this.createFlag(payment.merchantId, payment.id, AmlFlagReason.HIGH_VALUE, {
         amountUsd: payment.amountUsd,
+        netAmountUsd: netUsd.toString(),
       });
     }
 
